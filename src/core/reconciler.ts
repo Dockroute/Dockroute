@@ -44,12 +44,16 @@ export class Reconciler {
 /**
  * Merges per-container states and dedupes: a hostname may be claimed once per
  * record type, and once across all tunnel routes (first container wins).
- * A hostname claimed by a tunnel route also cannot be claimed as a record.
+ * A hostname claimed by a tunnel route also cannot be claimed as a record,
+ * and a CNAME cannot share a hostname with any other record type
+ * (RFC 1034 §3.6.2).
  */
 export function mergeDesired(states: DesiredState[]): DesiredState {
   const records: DnsRecord[] = [];
   const tunnelRoutes: TunnelRoute[] = [];
   const seen = new Set<string>();
+  const cnameHosts = new Set<string>();
+  const dataHosts = new Set<string>();
 
   for (const state of states) {
     for (const route of state.tunnelRoutes) {
@@ -65,7 +69,19 @@ export function mergeDesired(states: DesiredState[]): DesiredState {
         );
         continue;
       }
-      if (claim(seen, `${record.type}:${record.hostname}`, record.source)) records.push(record);
+      const isCname = record.type === "CNAME";
+      if (isCname ? dataHosts.has(record.hostname) : cnameHosts.has(record.hostname)) {
+        console.warn(
+          `[reconciler] duplicate hostname ${record.hostname}: ` +
+            `${isCname ? "already has other records" : "already has a CNAME"}, ` +
+            `skipping ${record.type} record from ${record.source.slice(0, 12)}`,
+        );
+        continue;
+      }
+      if (claim(seen, `${record.type}:${record.hostname}`, record.source)) {
+        records.push(record);
+        (isCname ? cnameHosts : dataHosts).add(record.hostname);
+      }
     }
   }
   return { records, tunnelRoutes };

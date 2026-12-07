@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { ContainerSource, Provider } from "./ports";
 import { mergeDesired, Reconciler } from "./reconciler";
 import type { ContainerInfo, DesiredState, DnsRecord, TunnelRoute } from "./types";
@@ -38,6 +38,13 @@ class FakeContainerSource implements ContainerSource {
 }
 
 describe("mergeDesired", () => {
+  let warnSpy: ReturnType<typeof spyOn> | undefined;
+
+  afterEach(() => {
+    warnSpy?.mockRestore();
+    warnSpy = undefined;
+  });
+
   test("aggregates records and tunnel routes across containers", () => {
     const merged = mergeDesired([
       { records: [record("a.example.com")], tunnelRoutes: [] },
@@ -69,6 +76,63 @@ describe("mergeDesired", () => {
       },
     ]);
     expect(merged.records).toHaveLength(2);
+  });
+
+  test("a CNAME after an A record for the same hostname is skipped, A wins", () => {
+    warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+
+    const merged = mergeDesired([
+      { records: [record("x.example.com")], tunnelRoutes: [] },
+      {
+        records: [
+          record("x.example.com", { type: "CNAME", target: "y.example.com", source: "c2" }),
+        ],
+        tunnelRoutes: [],
+      },
+    ]);
+
+    expect(merged.records).toEqual([record("x.example.com")]);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenLastCalledWith(
+      "[reconciler] duplicate hostname x.example.com: already has other records, skipping CNAME record from c2",
+    );
+  });
+
+  test("A and AAAA records after a CNAME for the same hostname are skipped, CNAME wins", () => {
+    warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    const cname = record("x.example.com", { type: "CNAME", target: "y.example.com" });
+
+    const merged = mergeDesired([
+      { records: [cname], tunnelRoutes: [] },
+      {
+        records: [
+          record("x.example.com", { source: "c2" }),
+          record("x.example.com", { type: "AAAA", target: "::1", source: "c2" }),
+        ],
+        tunnelRoutes: [],
+      },
+    ]);
+
+    expect(merged.records).toEqual([cname]);
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+    expect(warnSpy).toHaveBeenLastCalledWith(
+      "[reconciler] duplicate hostname x.example.com: already has a CNAME, skipping AAAA record from c2",
+    );
+  });
+
+  test("a CNAME on a different hostname does not block A records", () => {
+    warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+
+    const merged = mergeDesired([
+      {
+        records: [record("www.example.com", { type: "CNAME", target: "example.com" })],
+        tunnelRoutes: [],
+      },
+      { records: [record("example.com", { source: "c2" })], tunnelRoutes: [] },
+    ]);
+
+    expect(merged.records).toHaveLength(2);
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   test("tunnel route claims the hostname over any record", () => {
