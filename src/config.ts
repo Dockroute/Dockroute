@@ -71,9 +71,10 @@ export function loadConfig(env = process.env): Config {
       0,
     ),
     txtPrefix: txtPrefixFromEnv(env.DOCKROUTE_TXT_PREFIX),
+    // DNS names are case-insensitive; zones and hostnames are compared lowercased.
     domainFilter: (env.DOCKROUTE_DOMAIN_FILTER ?? "")
       .split(",")
-      .map((d) => d.trim())
+      .map((d) => d.trim().toLowerCase().replace(/\.$/, ""))
       .filter(Boolean),
     cloudflare,
   };

@@ -127,7 +127,7 @@ DOCKROUTE_DEFAULT_TARGET=192.168.1.10 bun start   # provider=log by default
 | Label                          | Required | Default                    | Description                       |
 | ------------------------------ | -------- | -------------------------- | --------------------------------- |
 | `dockroute.enabled`            | yes      | —                          | `true` opts the container in      |
-| `dockroute.hostname`           | yes      | —                          | FQDN(s), comma-separated          |
+| `dockroute.hostname`           | yes      | —                          | FQDN(s), comma-separated; lowercased, one trailing dot dropped, invalid names skipped |
 | `dockroute.type`               | no       | `A`                        | `A`, `AAAA` or `CNAME`            |
 | `dockroute.target`             | no       | `DOCKROUTE_DEFAULT_TARGET` | Record value; must match `dockroute.type` (IPv4 / IPv6 / hostname) |
 | `dockroute.ttl`                | no       | `300`                      | TTL in whole seconds              |
@@ -147,7 +147,7 @@ DOCKROUTE_DEFAULT_TARGET=192.168.1.10 bun start   # provider=log by default
 | `DOCKROUTE_POLICY`         | `sync`                 | `sync`, `upsert-only` or `create-only`  |
 | `DOCKROUTE_DELETE_GRACE_SECONDS` | `60`             | How long a record must stay gone before it is deleted (`0` = delete at once) |
 | `DOCKROUTE_TXT_PREFIX`     | `_dockroute-`          | Ownership TXT name prefix. Lower-case `a-z`, `0-9`, `_` and `-` only (no dots), at most 58 characters |
-| `DOCKROUTE_DOMAIN_FILTER`  | —                      | Comma-separated zone allowlist          |
+| `DOCKROUTE_DOMAIN_FILTER`  | —                      | Comma-separated zone allowlist (case-insensitive) |
 | `CLOUDFLARE_API_TOKEN`     | —                      | Token with Zone→DNS→Edit (+ Account→Cloudflare Tunnel→Edit for tunnels) |
 | `CLOUDFLARE_ACCOUNT_ID`    | —                      | For tunnel publishing                   |
 | `CLOUDFLARE_TUNNEL_ID`     | —                      | For tunnel publishing (existing tunnel, you run `cloudflared`) |
@@ -226,6 +226,7 @@ below, fix that entry, and the next reconcile will try it again.
 | ----------- | ------------- | ---------- |
 | `dockroute: unsupported CPU, missing ssse3 sse4_1 sse4_2 popcnt. …` (the container exits right away; the list names only the flags your CPU lacks) | The CPU does not report the x86-64-v2 flags (SSSE3, SSE4.1, SSE4.2, POPCNT), which the Bun runtime needs. This is usually a VM using a generic CPU model such as QEMU's `kvm64`/`qemu64`. Without this check Bun hangs at 100% CPU with no logs. | Set the VM's CPU type to `host` (or `x86-64-v2` or newer, e.g. on Proxmox) and restart the VM. |
 | `[labels] <container>: dockroute.enabled but no dockroute.hostname, skipping` | The container opted in without a usable hostname. | Add a non-empty `dockroute.hostname` label. |
+| `[labels] <container>: invalid hostname "<hostname>", skipping it` | A `dockroute.hostname` entry is not a valid DNS name (labels of 1–63 characters from `a-z`, `0-9`, `-`, `_`, not starting or ending with `-`; 253 characters at most). Other hostnames on the container are still published. | Fix or remove that entry. |
 | `[labels] <container>: dockroute.tunnel.service set, ignoring dockroute.type/dockroute.target` | Tunnel publishing is enabled, so the plain-record type and target labels are unused. | Remove `dockroute.type` and `dockroute.target`, or remove `dockroute.tunnel.service` if a plain DNS record was intended. |
 | `[labels] <container>: invalid dockroute.tunnel.service "<service>" (expected http://, https://, tcp://, ssh://), skipping` | The tunnel origin is not a valid URL with a supported scheme. | Set `dockroute.tunnel.service` to a complete `http://`, `https://`, `tcp://` or `ssh://` URL. |
 | `[labels] <container>: unsupported record type "<type>", skipping` | `dockroute.type` is not supported. | Set it to `A`, `AAAA` or `CNAME`. |

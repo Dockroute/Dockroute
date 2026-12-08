@@ -87,6 +87,11 @@ describe("loadConfig", () => {
     expect(config.domainFilter).toEqual(["example.com", "example.org"]);
   });
 
+  test("lowercases domain filter entries and drops a trailing dot", () => {
+    const config = loadConfig({ DOCKROUTE_DOMAIN_FILTER: "Example.COM, example.org." });
+    expect(config.domainFilter).toEqual(["example.com", "example.org"]);
+  });
+
   test("blank optional values fall back to their defaults", () => {
     for (const blank of ["", "   "]) {
       const config = loadConfig({

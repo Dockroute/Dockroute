@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Config, loadConfig } from "../../config";
+import { desiredFromContainer } from "../../core/labels";
 import type { DesiredState, DnsRecord, TunnelRoute } from "../../core/types";
 import { DeleteGrace } from "../registry/grace";
 import { formatOwnershipContent } from "../registry/ownership";
@@ -24,6 +25,8 @@ class FakeCloudflareApi implements CloudflareApi {
   tunnelPuts: CfTunnelConfig[] = [];
   /** Opt-in failure hook: deletes of records with these "TYPE name" keys throw. */
   failingDeletes = new Set<string>();
+  /** Every create, update and delete, as "op TYPE name". */
+  writes: string[] = [];
   private nextId = 1;
 
   seed(zoneId: string, record: Omit<CfDnsRecord, "id">): CfDnsRecord {
@@ -41,6 +44,7 @@ class FakeCloudflareApi implements CloudflareApi {
   }
 
   async createDnsRecord(zoneId: string, record: CfDnsRecordInput): Promise<void> {
+    this.writes.push(`create ${record.type} ${record.name}`);
     this.seed(zoneId, record);
   }
 
@@ -48,6 +52,7 @@ class FakeCloudflareApi implements CloudflareApi {
     const list = this.records.get(zoneId) ?? [];
     const index = list.findIndex((r) => r.id === recordId);
     if (index === -1) throw new Error(`no such record ${recordId}`);
+    this.writes.push(`update ${record.type} ${record.name}`);
     list[index] = { ...record, id: recordId };
   }
 
@@ -57,6 +62,7 @@ class FakeCloudflareApi implements CloudflareApi {
     if (target && this.failingDeletes.has(`${target.type} ${target.name}`)) {
       throw new Error(`simulated 503 deleting ${target.type} ${target.name}`);
     }
+    if (target) this.writes.push(`delete ${target.type} ${target.name}`);
     this.records.set(
       zoneId,
       list.filter((r) => r.id !== recordId),
@@ -186,6 +192,52 @@ describe("CloudflareProvider — DNS", () => {
     await provider.sync(desired({ records: [record("a.example.com")] }));
 
     expect(api.records.get("z1")).toEqual([]);
+  });
+
+  test("a mixed-case hostname label does not flap an owned lowercase record", async () => {
+    const api = new FakeCloudflareApi();
+    seedOwned(api, "whoami.example.com");
+    const provider = new CloudflareProvider(api, makeConfig());
+    const state = desiredFromContainer({
+      Id: "c1",
+      Names: ["/whoami"],
+      State: "running",
+      Labels: {
+        "dockroute.enabled": "true",
+        "dockroute.hostname": "WhoAmI.Example.com.",
+        "dockroute.target": "10.0.0.1",
+        "dockroute.cloudflare.proxied": "false",
+      },
+    });
+
+    await provider.sync(state);
+    await provider.sync(state);
+
+    expect(api.writes).toEqual([]);
+  });
+
+  test("matches provider names case-insensitively", async () => {
+    const api = new FakeCloudflareApi();
+    api.zones = [{ id: "z1", name: "Example.com" }];
+    seedOwned(api, "WhoAmI.example.com");
+    const provider = new CloudflareProvider(api, makeConfig());
+
+    await provider.sync(desired({ records: [record("whoami.example.com")] }));
+
+    expect(api.writes).toEqual([]);
+  });
+
+  test("matches the domain filter case-insensitively", async () => {
+    const api = new FakeCloudflareApi();
+    api.zones = [{ id: "z1", name: "Example.com" }];
+    const provider = new CloudflareProvider(
+      api,
+      makeConfig({ DOCKROUTE_DOMAIN_FILTER: "EXAMPLE.com" }),
+    );
+
+    await provider.sync(desired({ records: [record("a.example.com")] }));
+
+    expect(api.find("z1", "A", "a.example.com")).toBeDefined();
   });
 
   test("never touches an existing record without our ownership TXT", async () => {

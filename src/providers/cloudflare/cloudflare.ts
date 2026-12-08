@@ -120,7 +120,10 @@ export class CloudflareProvider implements Provider {
     const zones = await this.api.listZones();
     const filter = this.config.domainFilter;
     if (filter.length === 0) return zones;
-    return zones.filter((z) => filter.some((d) => z.name === d || z.name.endsWith(`.${d}`)));
+    return zones.filter((z) => {
+      const zone = z.name.toLowerCase();
+      return filter.some((d) => zone === d || zone.endsWith(`.${d}`));
+    });
   }
 
   private async fetchActual(zoneId: string): Promise<ActualEntry[]> {
@@ -248,13 +251,16 @@ function tunnelCname(route: TunnelRoute, tunnelDomain: string): RegistryRecord {
 }
 
 function fromWire(record: CfDnsRecord): RegistryRecord | undefined {
+  // Desired hostnames are lowercased in core; Cloudflare returns lowercase
+  // names too, but lowercase defensively so both sides of the diff agree.
+  const hostname = record.name.toLowerCase();
   if (record.type === "TXT") {
-    return { hostname: record.name, type: "TXT", content: record.content, ttl: record.ttl };
+    return { hostname, type: "TXT", content: record.content, ttl: record.ttl };
   }
   if (record.type !== "A" && record.type !== "AAAA" && record.type !== "CNAME") return undefined;
   const proxied = record.proxied === true;
   return {
-    hostname: record.name,
+    hostname,
     type: record.type,
     content: record.content,
     ttl: proxied ? PROXIED_TTL : record.ttl,
@@ -321,7 +327,8 @@ function groupByZone(
 function longestSuffixMatch(hostname: string, zones: CfZone[]): CfZone | undefined {
   let best: CfZone | undefined;
   for (const zone of zones) {
-    if (hostname !== zone.name && !hostname.endsWith(`.${zone.name}`)) continue;
+    const name = zone.name.toLowerCase();
+    if (hostname !== name && !hostname.endsWith(`.${name}`)) continue;
     if (!best || zone.name.length > best.name.length) best = zone;
   }
   return best;

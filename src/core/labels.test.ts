@@ -327,4 +327,106 @@ describe("desiredFromContainer", () => {
     ).toEqual(empty);
     expect(warnSpy).not.toHaveBeenCalled();
   });
+
+  test("lowercases a hostname and drops one trailing dot", () => {
+    warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    const state = desiredFromContainer(
+      container({
+        "dockroute.enabled": "true",
+        "dockroute.hostname": "WhoAmI.Example.com.",
+        "dockroute.target": "10.0.0.1",
+      }),
+    );
+
+    expect(state.records.map((r) => r.hostname)).toEqual(["whoami.example.com"]);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  test("normalizes tunnel route hostnames too", () => {
+    const state = desiredFromContainer(
+      container({
+        "dockroute.enabled": "true",
+        "dockroute.hostname": "App.Example.com.",
+        "dockroute.tunnel.service": "http://app:80",
+      }),
+    );
+
+    expect(state.tunnelRoutes.map((r) => r.hostname)).toEqual(["app.example.com"]);
+  });
+
+  test("drops hostnames that repeat after normalization", () => {
+    const state = desiredFromContainer(
+      container({
+        "dockroute.enabled": "true",
+        "dockroute.hostname": "a.example.com, A.example.com., a.example.com, b.example.com",
+        "dockroute.target": "10.0.0.1",
+      }),
+    );
+
+    expect(state.records.map((r) => r.hostname)).toEqual(["a.example.com", "b.example.com"]);
+  });
+
+  test("skips invalid hostnames with a warning and keeps the valid ones", () => {
+    warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    const longLabel = `${"x".repeat(64)}.example.com`;
+    const state = desiredFromContainer(
+      container({
+        "dockroute.enabled": "true",
+        "dockroute.hostname": `bad host, -x.example.com, ${longLabel}, ok.example.com, a..example.com`,
+        "dockroute.target": "10.0.0.1",
+      }),
+    );
+
+    expect(state.records.map((r) => r.hostname)).toEqual(["ok.example.com"]);
+    for (const bad of ["bad host", "-x.example.com", longLabel, "a..example.com"]) {
+      expect(warnSpy).toHaveBeenCalledWith(
+        `[labels] /whoami: invalid hostname "${bad}", skipping it`,
+      );
+    }
+  });
+
+  test("accepts 63-char labels, underscores and names up to 253 chars", () => {
+    warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    const label63 = "a".repeat(63);
+    const long = `${label63}.${label63}.${label63}.${"b".repeat(57)}.com`; // 253 chars
+    const tooLong = `c${long}`; // 254 chars
+    const state = desiredFromContainer(
+      container({
+        "dockroute.enabled": "true",
+        "dockroute.hostname": `_acme.example.com, ${long}, ${tooLong}`,
+        "dockroute.target": "10.0.0.1",
+      }),
+    );
+
+    expect(long).toHaveLength(253);
+    expect(state.records.map((r) => r.hostname)).toEqual(["_acme.example.com", long]);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test("only lowercases wildcard hostnames", () => {
+    warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    const state = desiredFromContainer(
+      container({
+        "dockroute.enabled": "true",
+        "dockroute.hostname": "*.Example.com",
+        "dockroute.target": "10.0.0.1",
+      }),
+    );
+
+    expect(state.records.map((r) => r.hostname)).toEqual(["*.example.com"]);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  test("returns an empty state when every hostname is invalid", () => {
+    warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    expect(
+      desiredFromContainer(
+        container({
+          "dockroute.enabled": "true",
+          "dockroute.hostname": "bad host",
+          "dockroute.target": "10.0.0.1",
+        }),
+      ),
+    ).toEqual(empty);
+  });
 });
