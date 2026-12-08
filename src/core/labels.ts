@@ -7,6 +7,9 @@ const DEFAULT_TTL = 300;
 // DNS TTLs are whole seconds (RFC 2181 §8). Match the raw label rather than the
 // parsed number: Number() also accepts "300.5", "1e3" and "0x10".
 const TTL_PATTERN = /^[1-9][0-9]*$/;
+// One DNS label: 1-63 chars of [a-z0-9_-], not starting or ending with '-'.
+const HOSTNAME_LABEL = /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/;
+const MAX_HOSTNAME_LENGTH = 253;
 const TUNNEL_SERVICE_SCHEMES = ["http:", "https:", "tcp:", "ssh:"];
 
 /** Label keys with a fixed meaning; everything else under dockroute.* with a
@@ -34,14 +37,16 @@ export function desiredFromContainer(
   const name = container.Names?.[0] ?? container.Id.slice(0, 12);
   warnUnknownKeys(name, labels);
 
-  const hostnames = (labels[`${PREFIX}hostname`] ?? "")
+  const rawHostnames = (labels[`${PREFIX}hostname`] ?? "")
     .split(",")
     .map((h) => h.trim())
     .filter(Boolean);
-  if (hostnames.length === 0) {
+  if (rawHostnames.length === 0) {
     console.warn(`[labels] ${name}: dockroute.enabled but no dockroute.hostname, skipping`);
     return emptyDesiredState();
   }
+  const hostnames = normalizeHostnames(name, rawHostnames);
+  if (hostnames.length === 0) return emptyDesiredState();
 
   const tunnelService = labels[`${PREFIX}tunnel.service`];
   if (tunnelService !== undefined) {
@@ -126,6 +131,33 @@ function dnsState(
     ...(providerSpecific ? { providerSpecific } : {}),
   }));
   return { records, tunnelRoutes: [] };
+}
+
+/**
+ * DNS names are case-insensitive and providers return them lowercased, so a
+ * hostname is lowercased and one trailing dot (FQDN syntax) is dropped here,
+ * once, for every provider. Invalid hostnames are skipped with a warning and
+ * repeats are dropped. Wildcards (`*.example.com`) are only lowercased.
+ */
+function normalizeHostnames(name: string, raw: string[]): string[] {
+  const out: string[] = [];
+  for (const original of raw) {
+    let hostname = original.toLowerCase();
+    if (!hostname.startsWith("*")) {
+      if (hostname.endsWith(".")) hostname = hostname.slice(0, -1);
+      if (!isValidHostname(hostname)) {
+        console.warn(`[labels] ${name}: invalid hostname "${original}", skipping it`);
+        continue;
+      }
+    }
+    if (!out.includes(hostname)) out.push(hostname);
+  }
+  return out;
+}
+
+function isValidHostname(hostname: string): boolean {
+  if (hostname.length === 0 || hostname.length > MAX_HOSTNAME_LENGTH) return false;
+  return hostname.split(".").every((label) => HOSTNAME_LABEL.test(label));
 }
 
 function isValidTarget(type: RecordType, target: string): boolean {
